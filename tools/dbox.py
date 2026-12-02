@@ -19,22 +19,23 @@ def post(h, k, down):
     u.PostMessageW(ctypes.c_void_p(h), 0x100 if down else 0x101, vk, lp)
 def key(h, k, hold=0.1):
     post(h, k, True); time.sleep(hold); post(h, k, False); time.sleep(0.15)
-a = sys.argv[1:]
-if a[0] == 'start':
-    si = subprocess.STARTUPINFO(); si.dwFlags = 1; si.wShowWindow = 7  # SW_SHOWMINNOACTIVE
-    p = subprocess.Popen([PLAY + r'\dosbox\dosbox.exe', '-conf', CAP + r'\test.conf', '-noprimaryconf'], cwd=PLAY, startupinfo=si, stdout=subprocess.DEVNULL, stderr=open(CAP + r'\err.txt', 'w'))
-    print('pid', p.pid)
-elif a[0] == 'stop': subprocess.run(['taskkill', '/IM', 'dosbox.exe', '/F'], capture_output=True)
-else:
-    h = hwnd()
-    if not h: sys.exit('no DOSBox window')
-    if a[0] == 'key':
-        hold = 0.1
-        for k in a[1:]:
-            if k.startswith('hold='): hold = float(k[5:])
-            elif k == 'shot': pass
-            elif k.startswith('wait='): time.sleep(float(k[5:]))
-            else: key(h, k, hold)
-    if a[0] == 'shot' or 'shot' in a:
-        key(h, 'f11'); time.sleep(1.0)  # dosshots/q.map binds the grab to plain F11: the game never sees it, so its pause holds
-        f = sorted(glob.glob(PLAY + r'\capture\*.png'), key=os.path.getmtime); print(f[-1] if f else 'NO SHOT')
+def main(a):
+    if a[0] == 'start':
+        si = subprocess.STARTUPINFO(); si.dwFlags = 1; si.wShowWindow = 7  # SW_SHOWMINNOACTIVE
+        p = subprocess.Popen([PLAY + r'\dosbox\dosbox.exe', '-conf', CAP + r'\test.conf', '-noprimaryconf'], cwd=PLAY, startupinfo=si, stdout=subprocess.DEVNULL, stderr=open(CAP + r'\err.txt', 'w'))
+        print('pid', p.pid)
+    elif a[0] == 'stop': subprocess.run(['taskkill', '/IM', 'dosbox.exe', '/F'], capture_output=True)
+    else:
+        h = hwnd()
+        if not h: sys.exit('no DOSBox window')
+        if a[0] == 'key':
+            hold = 0.1
+            for k in a[1:]:
+                if k.startswith('hold='): hold = float(k[5:])
+                elif k == 'shot': pass
+                elif k.startswith('wait='): time.sleep(float(k[5:]))
+                else: key(h, k, hold)
+        if a[0] == 'shot' or 'shot' in a:
+            key(h, 'f11'); time.sleep(1.0)  # dosshots/q.map binds the grab to plain F11: the game never sees it, so its pause holds
+            f = sorted(glob.glob(PLAY + r'\capture\*.png'), key=os.path.getmtime); print(f[-1] if f else 'NO SHOT')
+if __name__ == '__main__': main(sys.argv[1:])  # 11-25: import-safe (tools/gp.py uses hwnd/post)

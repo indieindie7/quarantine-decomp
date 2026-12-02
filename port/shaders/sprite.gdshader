@@ -1,5 +1,11 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled;
+uniform int sdiv = 110; /* shade divisor s16 0x79418 at city_Render entry */
+uniform int sdiv2 = 110; /* same at the exit */
+uniform int dvc[49]; /* view cell row -> 1 = its objects drew after the first wall: sdiv2 (FIX 10c, qgame.c vm_dvcap) */
+uniform int fwc[49]; /* draw order (ordt) of the first wall of the view row: dvc == 2 = split inside the cell */
+varying flat int fdv;
+uniform int vbot = 149;
 uniform sampler2D tex : filter_nearest;
 uniform vec2 cam_cell = vec2(-99.0);
 uniform bool grid = true;
@@ -26,8 +32,8 @@ int tdiv(int a, int b){
 uniform bool prev = false;
 uniform sampler2D pal : source_color, filter_nearest;
 uniform sampler2D shade : filter_nearest;
-vec3 shaded(float i, float depth){
-	int lv = int(clamp(floor(depth * 16.0 * 4.0 / 110.0), 0.0, 63.0));
+vec3 shaded(float i, float depth, int dv){
+	int lv = clamp(int(floor(depth * 16.0 + 0.5)) * 4 / dv, 0, 63); /* integer as DOS (sStack_1a * 4) / 110, decomp_q.c 41050: float form was 1 level low at D = 605 (p29_3_4680) */
 	if (prev) lv = 0;
 	int s = int(floor(texelFetch(shade, ivec2(int(i), lv), 0).r * 255.0 + 0.5));
 	return texelFetch(pal, ivec2(s, 0), 0).rgb;
@@ -47,6 +53,12 @@ void vertex(){
 	oid = CUSTOM0.x;
 	nxo = CUSTOM0.yz;
 	fcl = COLOR.rg;
+	ivec2 dvo = ivec2(floor(COLOR.rg * 255.0 + 0.5)) - ivec2(cam_cell);
+	fdv = sdiv;
+	if (cam_cell.x > -50.0 && abs(dvo.x) <= 3 && abs(dvo.y) <= 3){
+		int dvr = (dvo.y + 3) * 7 + dvo.x + 3;
+		if (dvc[dvr] == 1 || (dvc[dvr] == 2 && int(texelFetch(ordt, ivec2(int(CUSTOM0.x + 0.5), dvr), 0).r + 0.5) > fwc[dvr])) fdv = sdiv2;
+	}
 	float siz = abs(UV2.x);
 	dims = vec4(round(COLOR.b * 255.0), round(COLOR.a * 255.0), 1.0, 1.0);
 	if (grid){
@@ -121,8 +133,8 @@ void fragment(){
 	}
 	float i = floor(texelFetch(tex, ivec2(org + sp), 0).r * 255.0 + 0.5);
 	if (i < 0.5) discard;
-	if (floor(FRAGCOORD.y / VIEWPORT_SIZE.y * 200.0) >= 149.0) discard;
-	ALBEDO = shaded(i, sd);
+	if (floor(FRAGCOORD.y / VIEWPORT_SIZE.y * 200.0) >= float(vbot)) discard;
+	ALBEDO = shaded(i, sd, fdv);
 	if (painter && cam_cell.x > -50.0){
 		ivec2 oc = ivec2(floor(fcl * 255.0 + 0.5)) - ivec2(cam_cell);
 		DEPTH = (texelFetch(ordt, ivec2(int(oid + 0.5), (oc.y + 3) * 7 + oc.x + 3), 0).r + 1.0) / 8192.0;

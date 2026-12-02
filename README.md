@@ -58,3 +58,10 @@ A Godot 4.7 project that draws the DOS game's city view from the original data f
 - `tools/parity.py`, `regress.py`, `pp.py`, `chkparity.py`, `sceneparity.py`: the parity tests (DOSBox snapshot at a pose, port render at the same pose, diff, gate).
 
 It is a renderer test bed, not a playable game yet. Script paths are again from the author's machine (`C:\Games\...`).
+
+### Translated-game route (`--vmgpu`), December 2026
+- `port/tools/recomp.py`, `recbuild.py`: translate the DOS game image (your own copy) to C; `port/native/` holds the host side (`qvm.c`, `qgame.c`, `qdos.c`, small 386 core `x86i.c`). The translated game code itself is not in this repository. Build: `tools/qdos_build.bat` (zig cc).
+- `--vmgpu`: the translated game runs the logic and its own 2D; Godot's GPU renderer draws the 3D world from the game's memory.
+- `tools/vsweep.py`: every frame of a key script, GPU frame vs the game's own software frame. `tools/vtriage.py <city> <frame>`: one-command triage of a bad frame. `tools/mkkeys.py`: key scripts.
+- State: all 6 cities match pixel for pixel on the tested key scripts (24000 frames each) and the 490-case gate. Not covered yet: pickups, damage, missions, a boot-to-ending run.
+

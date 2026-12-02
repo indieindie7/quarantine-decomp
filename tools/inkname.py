@@ -4,7 +4,7 @@ hand line marked 'region name only'; keeps the region prefix (rt_/sos_/fp_/frag_
 'inkling guess: <why>'). 11-25, Quarantine II RWCD."""
 import sys, os, re
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.environ.get("LOCALREAD_DIR", r"C:\Users\USER\Documents\Tools\llm"))
+sys.path.insert(0, r"C:\Games\Tools\llm")
 from fdigest import blocks, info, squeeze, callee_names
 ID = re.compile(r'^[A-Za-z][A-Za-z0-9_]{2,40}$')
 SYS = ("You name functions in a decompiled 1994 DOS game (Watcom C 32-bit, DOS4GW, HMI SOS sound library, x87 maths). "

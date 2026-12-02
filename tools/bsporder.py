@@ -25,7 +25,7 @@ def order(camx, camy, camz, city='KCITY'):
             if n[0] == 1:
                 for dist, oi in wsort([((lx - ob[o][0]) ** 2 + (ly - ob[o][1]) ** 2 + (camz - ob[o][2] + 1) ** 2, o) for o in n[1]]): out.append((len(out), dx, dy, cx, cy, bi, 'o', oi))
                 return
-            af = ((ly - n[6]) * n[4] + n[3] * (lx - n[5]) < 0) if n[0] == 0 else n[6] < camz
+            af = (((((ly - n[6]) * n[4] + n[3] * (lx - n[5])) & 0xffffffff) ^ 0x80000000) - 0x80000000 < 0) if n[0] == 0 else n[6] < camz  # 32-bit imul wrap (0x46703/0x46711), live DOS 11-26 blk 99 node 20
             walk(n[7] if af else n[8]); out.append((len(out), dx, dy, cx, cy, bi, 'w' if n[0] == 0 else 'q', n[1])); walk(n[8] if af else n[7])
         if nodes: walk(0)
     return out

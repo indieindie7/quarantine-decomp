@@ -1,18 +1,39 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled;
+uniform int sdiv = 110; /* shade divisor s16 0x79418 at city_Render entry */
+uniform int sdiv2 = 110; /* same at the exit: floor quads drawn after the first wall (ftl bit 7) use it (FIX 10c) */
+uniform int vtop = 37;  // view rows, Q.EXE view_SyncSize 0x3f4b0: top s16 0x7947e, bottom s16 0x79480 (front 37 / 149, side views 30 / 199); set by main.gd vmg_side
+uniform int vbot = 149;
 uniform sampler2D tex : filter_nearest;
 uniform vec2 cam_cell = vec2(-99.0);
 uniform bool cullflip = false;
 uniform bool dosfloor = true;
+uniform int fscroll = 0; // DOS DAT_00083564 (u16, high byte += 8 per frame, decomp_q.c 39847)
+uniform int fsf[15]; // FLOOR<city index>.DAT flag per floor tile: bit 1 -> u += fscroll, bit 2 -> v += fscroll (39913-39918, 42038-42040)
 uniform bool doswall = false;
 uniform bool wtab = true;
 uniform sampler2D ordt : filter_nearest;
+uniform sampler2D wtl : filter_nearest; // texture lists of multi-texture walls: row = CUSTOM3.x, texel k = (tile, file) of list entry k (main.gd build)
+uniform sampler2D wdz : filter_nearest; // moving walls: z change of wall x of block y since the mesh was built (main.gd vmg_wallz)
+uniform bool wdzon = false;
+uniform sampler2D ftl : filter_nearest; // floor tile + 1 of quad x in view row y from the DOS draw list (main.gd vmg_ftile); 0 = mesh tile
+uniform bool ftlon = false;
 uniform bool painter = false;
 uniform bool idv = false;
+uniform bool idv2 = false; // TEST --idv2: id colour before every discard (R oid, G cell dx + 16, B cell dy + 16, all / 63)
 uniform ivec2 kil = ivec2(-1);
+uniform int dbgk = 0; // TEST --dbgk: wall discards paint a colour instead
+uniform sampler2D memt : filter_nearest; // VM memory of the render, texel = address (main.gd vmg_bigw)
+uniform bool bigw = false;
+int mrd(int a, int n){
+	int v = 0;
+	for (int k = n - 1; k >= 0; k--) v = v * 256 + int(texelFetch(memt, ivec2((a + k) & 4095, ((a + k) >> 12) & 4095), 0).r * 255.0 + 0.5);
+	return v;
+}
 varying flat float oid;
 varying flat float wnt;
 varying flat vec2 wtile;
+varying flat vec2 wdraw; // Q.EXE 0x42a44 (decomp_q.c 36695-36708): texture pointer advances once per event, zero-width segments skip only the key flag -> drawn tile lags; x < 0 = no lag
 varying flat ivec4 wa;
 varying flat ivec4 wb;
 uniform int hdeg = 0;
@@ -35,13 +56,15 @@ varying flat ivec4 fvd;
 varying flat ivec4 fve;
 uniform bool prev = false;
 uniform int anim_n = 0;
-uniform ivec2 anim_from[20];
-uniform ivec2 anim_to[20];
+uniform ivec2 anim_from[30];
+uniform ivec2 anim_to[30];
+uniform int atwo[30]; // 12-01 FIX 12: live back-face flag byte per animated tile k (main.gd anim_fl / vmg_aflag); COLOR.b = (k + 1) * 3 / 255
+bool osd(float b, bool leg){ int v = int(b * 255.0 + 0.5); return (v >= 3 && v <= 90 && v % 3 == 0) ? (atwo[v / 3 - 1] & 2) == 0 : leg; }
 uniform int wkey[180]; // Q.EXE 0x7f3a8 flags[file * 12 + tile] & 1: 1 = keyed column (index 0 see-through), 0 = opaque column (0x425ec picks 0x83074)
 uniform sampler2D pal : source_color, filter_nearest;
 uniform sampler2D shade : filter_nearest;
 vec3 shaded(float i, float depth){
-	int lv = int(clamp(floor(depth * 16.0 * 4.0 / 110.0), 0.0, 63.0));
+	int lv = clamp(int(floor(depth * 16.0 + 0.5)) * 4 / sdiv, 0, 63); /* int as DOS, decomp_q.c 41050 (11-25 float audit) */
 	if (prev) lv = 0;
 	int s = int(floor(texelFetch(shade, ivec2(int(i), lv), 0).r * 255.0 + 0.5));
 	return texelFetch(pal, ivec2(s, 0), 0).rgb;
@@ -77,20 +100,39 @@ ivec2 fspan(int VX[6], int VY[6], int n, int top, int bot, int y){
 	int xr = dyr == 0 ? VX[rc] : (VX[rc] * 1024 + (((VX[ri] - VX[rc]) * 1024) / dyr) * (y - VY[rc])) >> 10;
 	return ivec2(xl, xr + 1);
 }
-float sv(float d){
-	return clamp(floor(floor(d) * 256.0 / 110.0), 0.0, 4095.0);
+float sv(float d, int dv){
+	return float(clamp(int(floor(d)) * 256 / dv, 0, 4095)); /* int divide (11-25 float audit: float form can land 1 low at d = multiples of 55) */
 }
 void vertex(){
+	float wdzv = 0.0;
+	vec2 wdt = vec2(0.0);
+	if (wdzon && UV2.y <= 14.5) wdt = texelFetch(wdz, ivec2(int(CUSTOM3.z + 0.5), int(CUSTOM3.y + 0.5)), 0).rg;
+	wdzv = wdt.x;
+	VERTEX.y -= wdzv * ws;
 	vec4 vp0 = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	float kill = 0.0;
 	float ra = floor(COLOR.a * 255.0 + 0.5);
 	fq = vec3(mod(ra, 4.0), floor(ra / 4.0), floor(-VERTEX.y / ws + 0.5));
 	fc0 = CUSTOM0;
 	fc1 = CUSTOM1;
+	if (UV2.y <= 14.5) fc1.zw += vec2(wdzv);
 	fcl = COLOR.rg;
 	oid = CUSTOM2.x;
-	wnt = CUSTOM2.y;
+	wnt = wdzon && UV2.y <= 14.5 ? wdt.y : CUSTOM2.y;
 	wtile = UV2;
+	wdraw = vec2(-1.0);
+	int fdv = sdiv;
+	if (ftlon && UV2.y > 14.5){
+		ivec2 fo = ivec2(floor(COLOR.rg * 255.0 + 0.5)) - ivec2(cam_cell);
+		if (abs(fo.x) <= 3 && abs(fo.y) <= 3){
+			float ft = floor(texelFetch(ftl, ivec2(clamp(int(CUSTOM2.x + 0.5), 0, 31), (fo.y + 3) * 7 + fo.x + 3), 0).r * 255.0 + 0.5);
+			if (ft > 127.5){
+				ft -= 128.0;
+				fdv = sdiv2;
+			}
+			if (ft > 0.5) wtile.x = ft - 1.0;
+		}
+	}
 	if (UV2.y > 14.5){
 		float dmin = 1e9;
 		float dmax = -1e9;
@@ -107,8 +149,8 @@ void vertex(){
 		vec4 cb = PROJECTION_MATRIX * vec4(0.0, vp0.y, -dmin / 16.0, 1.0);
 		float yt = floor((0.5 + ct.y / ct.w * 0.5) * 200.0);
 		float yb = floor((0.5 + cb.y / cb.w * 0.5) * 200.0);
-		float st = sv(dmax);
-		float sb = sv(dmin);
+		float st = sv(dmax, fdv);
+		float sb = sv(dmin, fdv);
 		if (yt > yb){
 			float t = yt;
 			yt = yb;
@@ -133,8 +175,8 @@ void vertex(){
 		if (wq_d > 120) wq_d = 180 - wq_d;
 		int wq_div = max(110 - (wq_d >> 1), 1);
 		int kk = int(CUSTOM1.y + 0.5);
-		int zt = int(floor(CUSTOM1.z + 0.5));
-		int zb = int(floor(CUSTOM1.w + 0.5));
+		int zt = int(floor(CUSTOM1.z + wdzv + 0.5));
+		int zb = int(floor(CUSTOM1.w + wdzv + 0.5));
 		int camz = -int(floor(INV_VIEW_MATRIX[3].y / ws + 0.5));
 		int vx[17];
 		int vd[17];
@@ -184,7 +226,7 @@ void vertex(){
 					int dd = vd[e] - vd[e + 1];
 					if (dd != 0) vx[e + 1] = ((vx[e] - vx[e + 1]) * (12 - vd[e + 1])) / dd + vx[e + 1];
 					vd[e + 1] = 12;
-					cnt = e + 2;
+					cnt = e + 1; // DOS 0x48956: slid point dropped
 				}
 			}
 			else if (s < cnt){
@@ -203,7 +245,7 @@ void vertex(){
 				yb[k] = ((zb - camz) * 256) / dc + 100;
 			}
 			bool rev = sx[cnt - 1] < sx[0];
-			if (rev && COLOR.b < 0.75) kl = true;
+			if (rev && osd(COLOR.b, COLOR.b < 0.75)) kl = true;
 			if (rev) wtile = CUSTOM2.zw;
 			if (kk + 1 > cnt - 1) kl = true;
 			if (!kl){
@@ -248,13 +290,24 @@ void vertex(){
 								if (wm > 0) a0 += wm * (((63 % wm) << 10) / wm);
 							}
 						}
-						wa = ivec4(sx[i0], sx[ia], sx[ib], a0 & 1023);
+						int lag = 0;
+						for (int m = 0; m < 16; m++){
+							if (m >= r0 && m < ka){
+								int wz = sx[rev ? cnt - 2 - m : m + 1] - sx[rev ? cnt - 1 - m : m];
+								if (wz < 1) lag++;
+							}
+						}
+						if (wnt > 0.5 && (lag > 0 || (rev && cnt - 1 != int(CUSTOM1.x + 0.5)))){ // 12-01 FIX 17: reversed wall that lost its end point at the near clip (DOS 0x48956 cnt = e + 1, then the 0x487b8 swap): swapped segment j takes list entry j, so segment kk takes cnt - 2 - kk, not nseg - 1 - kk
+							int own = rev ? cnt - 2 - kk : kk;
+							wdraw = floor(texelFetch(wtl, ivec2(clamp(own - lag, 0, 15), int(CUSTOM3.x + 0.5)), 0).rg * 255.0 + 0.5);
+						}
+						wa = ivec4(sx[i0], sx[ia], sx[ib], (a0 & 1023) | ((clamp(sx[iN], -32768, 32767) + 32768) << 10)); // 12-01 FIX 16: w bits 10+ = sx[last] + 32768: DOS wall_DrawSegment 0x425ec draws sx[last] - sx[first] columns from sx[first]; a wall whose points fold back (near clip keeps point 0 at depth 12) ends there
 						wb = ivec4(yt[i0], tst, yb[i0], bst);
 						sh = vec3(float(sx[i0]), float(s0), float(ss));
 						int cid = int(COLOR.a * 255.0 + 0.5);
 						int io = (cid == 1 || cid == 2) ? kk : kk + 1;
 						int px = sx[io];
-						int py = cid < 2 ? ((yt[i0] * 1024 + 512 + (px - sx[i0]) * tst) >> 10) - 2 : ((yb[i0] * 1024 + 512 + (px - sx[i0]) * bst) >> 10) + 3;
+						int py = cid < 2 ? ((yt[i0] * 1024 + 512 + (px - sx[i0]) * tst) >> 10) - 2 - (abs(tst) >> 10) : ((yb[i0] * 1024 + 512 + (px - sx[i0]) * bst) >> 10) + 3 + (abs(bst) >> 10);  // steep wall (j44 w20, 10 rows per column): the quad edge must clear the whole pixel column
 						float dz = float(max(vd[io], 12)) * ws;
 						vec2 nd = vec2(float(px) / 160.0 - 1.0, float(py) / 100.0 - 1.0);
 						vec3 vv = vec3((dz * nd.x + PROJECTION_MATRIX[2][0] * dz) / PROJECTION_MATRIX[0][0], (dz * nd.y + PROJECTION_MATRIX[2][1] * dz) / PROJECTION_MATRIX[1][1], -dz);
@@ -285,8 +338,8 @@ void vertex(){
 		vec4 cb = PROJECTION_MATRIX * b;
 		float xa = floor((ca.x / ca.w * 0.5 + 0.5) * 320.0);
 		float xb = floor((cb.x / cb.w * 0.5 + 0.5) * 320.0);
-		float sa = sv(da);
-		float sb = sv(db);
+		float sa = sv(da, 110); /* walls never draw with the task divisor (decomp_q.c 39888) */
+		float sb = sv(db, 110);
 		if (xa > xb){
 			float t = xa;
 			xa = xb;
@@ -372,19 +425,19 @@ void vertex(){
 			for (int k = 0; k < n; k++){
 				VX[k] = (CX[k] * 256) / CD[k] + 160;
 				VY[k] = (z * 256) / CD[k] + 100;
-				VS[k] = clamp((CD[k] * 256) / 110, 0, 4095);
+				VS[k] = clamp((CD[k] * 256) / fdv, 0, 4095);
 				if (VY[k] <= VY[top]) top = k;
 				if (VY[k] >= VY[bot]) bot = k;
 				mnx = min(mnx, VX[k]);
 				mxx = max(mxx, VX[k]);
 			}
-			if (!(VY[top] < VY[bot] && 37 < VY[bot] && VY[top] <= 149)) fk = true;
+			if (!(VY[top] < VY[bot] && vtop < VY[bot] && VY[top] <= vbot)) fk = true;
 		}
 		if (!fk){
 			int x0 = clamp(mnx, 0, 320);
 			int x1 = clamp(mxx + 1, 0, 320);
-			int y0 = clamp(VY[top], 37, 150);
-			int y1 = clamp(VY[bot] + 1, 37, 150);
+			int y0 = clamp(VY[top], vtop, vbot + 1);
+			int y1 = clamp(VY[bot] + 1, vtop, vbot + 1);
 			if (x1 <= x0 || y1 <= y0) fk = true;
 			else{
 				for (int k = n; k < 6; k++){
@@ -409,7 +462,14 @@ void vertex(){
 	if (kill > 0.5) far = 1.0;
 }
 void fragment(){
-	if (far > 0.5) discard;
+	if (idv2){
+		ivec2 o2 = ivec2(floor(fcl * 255.0 + 0.5)) - ivec2(cam_cell);
+		DEPTH = FRAGCOORD.z;
+		ALBEDO = vec3((oid + 8.0) / 63.0, float(o2.x + 16) / 63.0, float(o2.y + 16) / 63.0);
+	}
+	else{
+	int dbc = 0;
+	if (far > 0.5){ if (dbgk > 0 && UV2.y < 14.5) dbc = 1; else discard; }
 	DEPTH = FRAGCOORD.z;
 	bool dw = doswall && UV2.y < 14.5;
 	vec2 ac = UV2.y > 14.5 ? UV2 : wtile;
@@ -419,7 +479,17 @@ void fragment(){
 			break;
 		}
 	}
-	if (!dw && abs(COLOR.b - 0.5) < 0.1 && FRONT_FACING == cullflip) discard;
+	vec2 tdraw = ac;
+	if (wdraw.x >= 0.0 && UV2.y < 14.5){
+		tdraw = wdraw;
+		for (int ak = 0; ak < anim_n; ak++){
+			if (ivec2(tdraw + 0.5) == anim_from[ak]){
+				tdraw = vec2(anim_to[ak]);
+				break;
+			}
+		}
+	}
+	if (!dw && osd(COLOR.b, abs(COLOR.b - 0.5) < 0.1) && FRONT_FACING == cullflip) discard;
 	float i;
 	float flv = -1.0;
 	if (UV2.y > 14.5 && dosfloor){
@@ -443,23 +513,22 @@ void fragment(){
 		VY[3] = fvb.w;
 		VY[4] = fvc.z;
 		VY[5] = fvc.w;
-		if (y < max(VY[top], 37) || y > min(VY[bot], 149) || y == 100) discard;
+		if (y < max(VY[top], vtop) || y > min(VY[bot], vbot)) discard; // 12-01 FIX 18: DOS floor_Cast 0x4a6e4 draws row 100 too (row divisor table 0x98598[100] = -1): thin curb top quad on the horizon row
 		ivec2 sp = fspan(VX, VY, n, top, bot, y);
 		int xl = sp.x;
 		if (x < xl || x >= min(sp.y, 320)) discard;
 		xl = max(xl, 0);
 		int pry = -1000;
-		for (int t = 1; t <= 112; t++){
+		for (int t = 1; t <= vbot - vtop; t++){
 			int c = y - t;
-			if (c < VY[top] || c < 37) break;
-			if (c == 100) continue;
+			if (c < VY[top] || c < vtop) break;
 			ivec2 s2 = fspan(VX, VY, n, top, bot, c);
 			if (s2.y > 0 && s2.x < 320 && min(s2.y, 320) > max(s2.x, 0)){
 				pry = c;
 				break;
 			}
 		}
-		float fdz = float(z * 256) / float(y - 100) * ws;
+		float fdz = float(z * 256) / (y == 100 ? (z > 0 ? 0.9 : -0.9) : float(y - 100)) * ws;
 		vec4 fcp = PROJECTION_MATRIX * vec4(0.0, 0.0, -fdz, 1.0);
 		DEPTH = fdsw ? 1.0 - fcp.z / fcp.w : fcp.z / fcp.w * (1.0 - 1e-5 * float(min(fve.z, 200)));
 		int du = 0;
@@ -520,35 +589,42 @@ void fragment(){
 			}
 		}
 		int kx = xl - 160;
-		uint u0 = uint(ub + (pdu & 65535) * kx) & 65535u;
-		uint v0 = uint(vb + ((kx * pdv) & 65535)) & 65535u;
+		int fsk = fsf[clamp(int(floor(wtile.x + 0.5)), 0, 14)];
+		uint u0 = uint(ub + (pdu & 65535) * kx + ((fsk & 1) != 0 ? fscroll : 0)) & 65535u;
+		uint v0 = uint(vb + ((kx * pdv) & 65535) + ((fsk & 2) != 0 ? fscroll : 0)) & 65535u;
 		uint e = (u0 * 65536u + v0) + uint(max(0, x - xl - 1)) * (uint(du & 65535) * 65536u + uint(dv & 65535));
 		int uu = int(e / 65536u);
 		int vv = int(e & 65535u);
-		i = floor(texelFetch(tex, ivec2(int(floor(UV2.x + 0.5)) * 64 + ((uu >> 10) & 63), 960 + ((vv >> 10) & 63)), 0).r * 255.0 + 0.5);
+		i = floor(texelFetch(tex, ivec2(int(floor(wtile.x + 0.5)) * 64 + ((uu >> 10) & 63), 960 + ((vv >> 10) & 63)), 0).r * 255.0 + 0.5);
 		flv = float(fve.x + fve.y * (y - VY[top]));
 	}
 	else if (dw){
 		int x = int(floor(SCREEN_UV.x * 320.0));
 		int y = int(floor(SCREEN_UV.y * 200.0));
-		if (x < wa.y || x >= wa.z) discard;
+		if (x < wa.y || x >= wa.z || x >= (wa.w >> 10) - 32768){ if (dbgk > 0) dbc = max(dbc, 2); else discard; }
 		int col = x - wa.x;
 		int top = (wb.x * 1024 + 512 + col * wb.y) >> 10;
 		int bot = ((wb.z * 1024 + 512 + col * wb.w) >> 10) + 1;
-		if (y < top || y >= bot || y >= 149) discard;
+		if (y < top || y >= bot || y >= vbot){ if (dbgk > 0) dbc = max(dbc, 3); else discard; }
 		int h = bot - top;
 		int tb = h < 3 ? 65535 : 131072 / h;
 		int vv = min(((tb >> 1) * (y - top)) >> 10, 63);
 		int w = wa.z - wa.y;
 		int j = x - wa.y;
-		int uu = min(j * (63 / w) + ((wa.w + j * (((63 % w) << 10) / w)) >> 10), 63);
-		i = floor(texelFetch(tex, ivec2(int(ac.x + 0.5) * 64 + uu, int(ac.y + 0.5) * 64 + vv), 0).r * 255.0 + 0.5);
+		int uu = min(j * (63 / w) + (((wa.w & 1023) + j * (((63 % w) << 10) / w)) >> 10), 63);
+		if (bigw && h >= 1200){ // DOS 0x425ec: step table 0x8d2b0 has 1200 entries; column code 0x4008e reads mem[column + (v >> 10)], v 32 bit, no clamp
+			int bk = mrd(0x7f348 + 4 * int(tdraw.y + 0.5), 4);
+			int a0 = bk + mrd(bk + 3 + 4 * int(tdraw.x + 0.5), 2);
+			uint st = uint(mrd(0x8d2b0 + 2 * h, 2) >> 1);
+			i = float(mrd(a0 + uu * 64 + int((st * uint(y - top)) >> 10u), 1));
+		}
+		else i = floor(texelFetch(tex, ivec2(int(tdraw.x + 0.5) * 64 + uu, int(tdraw.y + 0.5) * 64 + vv), 0).r * 255.0 + 0.5);
 	}
 	else{
 		vec2 u = clamp(fract(UV), 0.008, 0.992);
 		i = floor(texture(tex, (ac + u) / 16.0).r * 255.0 + 0.5);
 	}
-	if (i < 0.5 && UV2.y < 14.5 && (prev || (wkey[clamp(int(ac.y + 0.5), 0, 14) * 12 + clamp(int(ac.x + 0.5), 0, 11)] & (wnt > 0.5 ? 255 : 1)) != 0)) discard;
+	if (i < 0.5 && UV2.y < 14.5 && (prev || (wkey[clamp(int(ac.y + 0.5), 0, 14) * 12 + clamp(int(ac.x + 0.5), 0, 11)] & (wnt > 0.5 ? 255 : 1)) != 0)){ if (dbgk > 0) dbc = max(dbc, 4); else discard; }
 	float c = UV2.y > 14.5 ? floor(SCREEN_UV.y * 200.0) : floor(SCREEN_UV.x * 320.0);
 	ALBEDO = shadedlv(i, flv >= 0.0 ? flv : sh.y + sh.z * (c - sh.x));
 	if (painter && cam_cell.x > -50.0){
@@ -558,5 +634,9 @@ void fragment(){
 		DEPTH += 0.5;
 		if (idv) ALBEDO = vec3((oid + 8.0) / 63.0, float((oc.y + 3) * 7 + oc.x + 11) / 63.0, UV2.y > 14.5 ? 0.5 : 0.0);
 		if (kil == ivec2((oc.y + 3) * 7 + oc.x + 3, int(oid + 0.5))) discard;
+	}
+	if (dbgk > 0 && dbc == 0 && int(oid + 0.5) == dbgk && UV2.y < 14.5) ALBEDO = vec3(0.0, 0.0, 1.0);
+	if (dbgk > 0 && int(oid + 0.5) == dbgk - 1 && UV2.y < 14.5){ ALBEDO = dbc == 0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 1.0); dbc = 0; }
+	if (dbc > 0){ if (int(oid + 0.5) != dbgk) discard; ALBEDO = vec3(float(dbc) / 4.0, float(dbc == 1 || dbc == 3), float(dbc == 2)); }
 	}
 }

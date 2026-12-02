@@ -13,7 +13,10 @@ def dbox(*a): return subprocess.run(PY + [os.path.join(T, 'dbox.py'), *a], captu
 def cam(): return json.loads(subprocess.run(PY + [os.path.join(T, 'dosmem.py'), 'cam'], capture_output=True, text=True).stdout)
 def rd16(addr): return int.from_bytes(bytes.fromhex(subprocess.run(PY + [os.path.join(T, 'dosmem.py'), 'rd', '%x' % addr, '2'], capture_output=True, text=True).stdout.strip()), 'little')
 sys.path.insert(0, T); import shutil, paritylib as L
-def state(c, city='KCITY'): return {'city': city, 'cam': c, 'dmg': rd16(0x836d0), 'odo': rd16(0x81394), 'g2': rd16(0x82344), 'icon': rd16(0x82348), 'anim': list(rdb(0x893b2, 30)), 'radar': radar()}  # anim states 0x893b2 (frame per animated texture, 255 = unused)
+def aflag():
+    """Live wall-flag bytes of the 30 animated walls as hex, 30 x 12 (row k = 0x7f3a8 + (0xff - k) * 14, same as cityprep aflag): variables past the table, so each case keeps its own (11-25)."""
+    b = rdb(0x7f3a8 + (0xff - 29) * 14, 29 * 14 + 12); return b''.join(b[(29 - k) * 14:(29 - k) * 14 + 12] for k in range(30)).hex()
+def state(c, city=None): import dcity; return {'city': city or dcity.live()[1] or 'KCITY', 'cam': c, 'dmg': rd16(0x836d0), 'odo': rd16(0x81394), 'g2': rd16(0x82344), 'icon': rd16(0x82348), 'anim': list(rdb(0x893b2, 30)), 'aflag': aflag(), 'fscroll': rd16(0x83564), 'radar': radar()}  # anim states 0x893b2 (frame per animated texture, 255 = unused)
 def rdb(addr, n): return bytes.fromhex(subprocess.run(PY + [os.path.join(T, 'dosmem.py'), 'rd', '%x' % addr, str(n)], capture_output=True, text=True).stdout.strip())
 def radar():
     """Raw radar blip sources (draw 0x35150): list 0x82ea8 (20 shorts) -> recs 0x7c B at 0x7f9d8: x, y (+0, +4), type (+0x1c), sub (+0x20), state (+0x40)."""

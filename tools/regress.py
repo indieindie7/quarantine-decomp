@@ -10,6 +10,8 @@ BF = os.path.join(L.PORT, 'tests', 'baseline.json'); base = json.load(open(BF)) 
 key = lambda n: (''.join(c for c in n if not c.isdigit()), int(''.join(c for c in n if c.isdigit()) or 0))
 cases = sorted([n for n in os.listdir(L.CASES) if os.path.exists(os.path.join(L.CASES, n, 'case.json')) and (not names or n in names)], key=key)
 extra = os.environ.get('PORT_ARGS', '')
+gone = [] if names else [n for n in base if n not in cases]  # 11-25: baseline rows of removed cases are dropped on every full run
+for n in gone: del base[n]
 def run(n):
     c = json.load(open(os.path.join(L.CASES, n, 'case.json'))); out = f'shots/reg_{n}.png'; f = os.path.join(L.PORT, out)
     if os.path.exists(f): os.remove(f)
@@ -29,5 +31,6 @@ for n, px, vw, err in res:
     print('%-8s %6d %6d %6s  %s' % (n, px, vw, '-' if b is None else b, st))
     if acc and not extra and (force or b is None or px < b): base[n] = px
 print('total', tot, 'cases', len(res), 'worse/failed', bad, 'sec', round(time.time() - t0))
-if acc and not extra: json.dump(base, open(BF, 'w'), indent=0, sort_keys=True)
+if gone: print('baseline: dropped %d removed cases %s' % (len(gone), ' '.join(gone[:6])))
+if (acc and not extra) or gone: json.dump(base, open(BF, 'w'), indent=0, sort_keys=True)
 sys.exit(1 if bad else 0)

@@ -9,7 +9,7 @@ n = sys.argv[1]; c = json.load(open(os.path.join(L.CASES, n, 'case.json')))
 out = 'shots/idv_%s.png' % n; L.port_shot(c, out, 'res://tests/cases/%s/ents.json' % n, '--idv')
 p, d = L.load_pair(os.path.join(L.PORT, 'shots', 'par_%s_port.png' % n), os.path.join(L.CASES, n, 'dos.png'))
 p = p.convert('RGB').resize((320, 200), 0); d = d.convert('RGB').resize((320, 200), 0)
-m = ImageChops.difference(p, d).convert('L').load(); iv = Image.open(os.path.join(L.PORT, out)).convert('RGB').resize((320, 200), 0).load()
+dfi = ImageChops.difference(p, d).convert('L'); [dfi.putpixel((sx, sy), 0) for sx, sy in L.STALE]; m = dfi.load(); iv = Image.open(os.path.join(L.PORT, out)).convert('RGB').resize((320, 200), 0).load()  # 11-25: the 4 stale row-149 px are masked like the gate
 lin = lambda v: (v / 255 / 12.92) if v / 255 <= 0.04045 else ((v / 255 + 0.055) / 1.055) ** 2.4
 G = {}
 for y in range(200):

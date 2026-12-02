@@ -60,16 +60,16 @@ for n in ticks:
         else:
             fp, fb, fd, px = fr
             if fp != fb: notes.append('FRAME NOT DETERMINISTIC'); mark('nondet', n)
-            if fp != fd: mark('frame', n)
+            if px: mark('frame', n)
     new[n] = {'order': cp, 'frame': fp}
     s = stored.get(n)
     if s and (s['order'] != cp or (frames and s.get('frame', '-') not in ('-', fp))): notes.append('CHANGED vs stored'); mark('changed', n)
     print('%-6s %-8s %-8s %5d %4d  %-8s %-8s %6s  %s' % (n, cp, cd, extra, A[n]['ties'], fp, fd, px if px >= 0 else '-', ', '.join(notes)))
-eq = sum(1 for n in ticks if FR.get(n) and FR[n][0] == FR[n][2])
+eq = '%d (raw-identical %d)' % (sum(1 for n in ticks if FR.get(n) and FR[n][3] == 0), sum(1 for n in ticks if FR.get(n) and FR[n][0] == FR[n][2]))  # 11-25: equal = 0 px under the test masks (px_differ); the old count was the unmasked CRC, 24 of 85 at gate 0
 print('ticks %d | determinism: %s | order vs DOS: %s | frames equal to DOS: %s | vs stored: %s | sec %d' % (
     len(ticks), 'first bad ' + first['nondet'] if 'nondet' in first else 'ok',
     'first differs ' + first['order'] if 'order' in first else 'ok',
-    ('%d of %d, first differs %s' % (eq, len(ticks), first.get('frame', '-'))) if frames else 'skipped',
+    ('%s of %d, first differs %s' % (eq, len(ticks), first.get('frame', '-'))) if frames else 'skipped',
     'first changed ' + first['changed'] if 'changed' in first else ('ok' if stored else 'no reference'), time.time() - t0))
 if acc:
     if not frames:

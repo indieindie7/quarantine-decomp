@@ -14,7 +14,7 @@
                                   DOS side test in one call: DOSBox start if needed -> live map checked against the city json -> cells
                                   written -> snap at the case pose -> diff vs the case's dos.png (count, box, colours at --at px)
                                   -> cells restored, temp case deleted, DOSBox stopped. hexword = cell value, e.g. 9003, 0 = empty.
-  pp.py grow [N=8] [prefix=g]     new KCITY cases without asking: N random road cells (>= 3 cells from every stored case), 4 headings
+  pp.py grow [N=8] [prefix=g] [city=KCITY]  new cases without asking: N random road cells (>= 3 cells from every stored case), 4 headings
                                   cycled, snap each (invalid / refused poses skipped), then gate. Prints saved cases + their px.
   pp.py keep                      store the current port/shaders + main.gd as the kept state without testing (after a hand revert).
 Rule: Claude reads decomp text itself only after `ask` named the lines."""
@@ -30,11 +30,22 @@ def gate(extra=()):
         if m: rows[m.group(1)] = (int(m.group(2)), int(m.group(4)), m.group(5).strip())
     tot = next((l for l in reversed(r.stdout.splitlines()) if l.startswith('total')), 'NO TOTAL ' + r.stderr[-200:])
     return rows, tot
-def shift(n, box):
-    """Best (dx, dy) of the port frame against DOS inside the group's box -> (px at 0,0, best px, dx, dy)."""
+def pair(n):
+    """Port and DOS frame of case n as 320x200 RGB pixel maps."""
     import paritylib as L
     p, d = L.load_pair(os.path.join(L.PORT, 'shots', 'par_%s_port.png' % n), os.path.join(L.CASES, n, 'dos.png'))
-    p = p.convert('RGB').resize((320, 200), 0).load(); d = d.convert('RGB').resize((320, 200), 0).load(); x0, x1, y0, y1 = box; res = []
+    return p.convert('RGB').resize((320, 200), 0).load(), d.convert('RGB').resize((320, 200), 0).load()
+def tags(n, box):
+    """Cheap hints for a diff group (11-25, hints only, each ends in '?'): one shade step off / stale DOS px."""
+    p, d = pair(n); x0, x1, y0, y1 = box; df = [(y, p[x, y], d[x, y]) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1) if p[x, y] != d[x, y]]; t = []
+    if not df: return ''
+    mx = max(abs(a - b) for _, P, D in df for a, b in zip(P, D)); sg = {sum(P) > sum(D) for _, P, D in df}
+    if mx <= 12 and len(sg) == 1: t.append('ONE SHADE STEP? port %s, max channel diff %d' % ('lighter' if True in sg else 'darker', mx))
+    if len(df) <= 8 and all(y == 149 for y, _, _ in df): t.append('STALE DOS PX? %d px, row 149 only' % len(df))
+    return ''.join(' | ' + x for x in t)
+def shift(n, box):
+    """Best (dx, dy) of the port frame against DOS inside the group's box -> (px at 0,0, best px, dx, dy)."""
+    p, d = pair(n); x0, x1, y0, y1 = box; res = []
     for dy in range(-2, 3):
         for dx in range(-3, 4):
             res.append((sum(1 for y in range(y0, y1 + 1) for x in range(x0, x1 + 1) if p[min(max(x - dx, 0), 319), min(max(y - dy, 0), 199)] != d[x, y]), abs(dx) + abs(dy), dx, dy))
@@ -47,10 +58,22 @@ def judge(L, n, c, g, out):
     px, cx, cy, dx, dy, kind, item, x0, x1, y0, y1 = m.groups(); v = ''
     if kind == 'spr': v = judge_spr(L, n, (int(x0), int(x1), int(y0), int(y1)), out)
     elif kind == 'wall':
-        cam = c['cam']; w = [l for l in run([os.path.join(T, 'wallref.py'), str(cam['x']), str(cam['y']), str(cam['z']), str(cam['head']), cx, cy]).stdout.splitlines() if 'KILL' not in l]
+        cam = c['cam']; w = [l for l in run([os.path.join(T, 'wallref.py'), str(cam['x']), str(cam['y']), str(cam['z']), str(cam['head']), cx, cy, c.get('city', 'KCITY'), c.get('aflag', '')]).stdout.splitlines() if 'KILL' not in l]
         out += ['wallref drawn walls of cell %s,%s:' % (cx, cy)] + w; v = '%d model walls drawn in cell' % len(w)
-    out.append('verdict: ' + v + chr(10))
+    v += tags(n, (int(x0), int(x1), int(y0), int(y1))) + auto(L, n, c, int(cx), int(cy), kind, int(px), out); p, d = pair(n)
+    import triagex as X; out += X.pxmap(p, d, (int(x0), int(x1), int(y0), int(y1))); out.append('verdict: ' + v + chr(10))
     return '%s px %s cell %s,%s item %s x %s-%s rows %s-%s | %s' % (px, kind, cx, cy, item, x0, x1, y0, y1, v)
+def auto(L, n, c, cx, cy, kind, px, out):
+    """Known causes named without a manual hunt (tools/triagex.py): capture defect, animated-wall flag, anim frame race."""
+    import triagex as X
+    d = json.load(open(os.path.join(ROOT, 'port', 'data', c.get('city', 'KCITY') + '.json'))); t = []
+    rm = X.radar_missing(c, json.load(open(os.path.join(L.CASES, n, 'ents.json'))))
+    if rm: t.append('CAPTURE DEFECT? radar entity not in ents.json %s -> pp.py resnap %s' % (rm[:3], n))
+    if kind == 'wall':
+        wf = X.wf_check(d, cx, cy); sw = X.anim_sweep(L, n, c, d, cx, cy, px)
+        if wf: t.append('ANIM WALL FLAG? ' + '; '.join(wf[:4]))
+        if sw: t.append('ANIM FRAME? ' + '; '.join(sw[:3]))
+    return ''.join(' | ' + x for x in t)
 def judge_spr(L, n, box, out):
     z, b, sx, sy = shift(n, box); out.append('ents: ' + json.dumps(json.load(open(os.path.join(L.CASES, n, 'ents.json'))))[:1500])
     return 'shift %+d,%+d gives %d (now %d)' % (sx, sy, b, z) if b < z * 0.6 else 'no shift helps (frame/shade/missing?)'
@@ -88,22 +111,46 @@ def tryedit(note):
     r2 = [l for l in run([os.path.join(T, 'chkparity.py'), '--accept']).stdout.splitlines() if l.startswith('ticks')]
     keep(); log('KEPT'); print('KEPT', tot, '|', (r1 or ['regress: no output'])[0][:90], '|', (r2 or ['chkparity: no output'])[0][:170]); return 0
 CASES = os.path.join(ROOT, 'port', 'tests', 'cases')
-def dos_up():
-    """DOSBox in game with the city of the json loaded -> (Reader, map base, city dict); starts DOSBox when needed."""
+def dos_up(city='KCITY'):
+    """DOSBox in game with `city` loaded -> (Reader, map base, city dict); starts DOSBox / switches city (tools/dcity.py) when needed."""
     from dosrd import Reader, DELTA
-    import struct
-    d = json.load(open(os.path.join(ROOT, 'port', 'data', 'KCITY.json')))
-    for t in range(2):
+    import dcity
+    d = json.load(open(os.path.join(ROOT, 'port', 'data', city + '.json'))); want = dcity.IDX[city]
+    cause = 'not tried'; restarted = False; fails = 0  # 11-25: one stop+start, then the real cause (was up to 6 silent restarts)
+    for t in range(6):
         try:
-            R = Reader(); base = R.u32(0x830a8) - DELTA; w = R.u32(0x8356a) >> 16; n = d['w'] * 4
-            if w == d['w'] and struct.unpack('<%dH' % n, R.rd(base + d['w'] * 40 * 2, n * 2)) == tuple(d['cells'][d['w'] * 40:d['w'] * 40 + n]): return R, base, d
-        except Exception: pass
-        if t == 0: run([os.path.join(T, 'parity.py'), 'stop']); run([os.path.join(T, 'parity.py'), 'start'])
-    sys.exit('DOS: live map does not match KCITY.json (not in game, or another city)')
-def snap(name, pose):
+            idx, nm = dcity.live()
+            if nm == city: R = Reader(); return R, R.u32(0x830a8) - DELTA, d
+            if nm and idx != 5:
+                r = run([os.path.join(T, 'dcity.py'), str(want)]); cause = 'dcity.py %d from %s: %s' % (want, nm, (r.stdout + r.stderr).strip()[-200:] or 'no output')
+                if dcity.live()[1] == city: continue
+            else: cause = 'live city %s idx %s: no switch from there' % (nm, idx)
+        except Exception as e: cause = 'DOS memory read failed: %r' % (e,)
+        fails += 1
+        if restarted and fails >= 3: break
+        if not restarted: restarted = True; run([os.path.join(T, 'parity.py'), 'stop']); r = run([os.path.join(T, 'parity.py'), 'start']); print('DOS restart once | before:', cause[:160], '| start:', (r.stdout + r.stderr).strip()[-120:])
+    sys.exit('DOS: could not load %s after one restart | cause: %s' % (city, cause))
+def snap_miss(name):
+    import triagex as X; cd = os.path.join(CASES, name)
+    return X.radar_missing(json.load(open(os.path.join(cd, 'case.json'))), json.load(open(os.path.join(cd, 'ents.json'))))
+def snap(name, pose, check=True):
+    """One DOS snap. Self-check (11-25, c51 defect): a radar entity in view but missing from ents.json -> one re-snap; j['resnap'] says what happened."""
     r = run([os.path.join(T, 'parity.py'), 'snap', name, '--pose', *map(str, pose)])
-    try: return json.loads(r.stdout.strip().splitlines()[-1])
+    try: j = json.loads(r.stdout.strip().splitlines()[-1])
     except Exception: return {'valid': False, 'err': (r.stdout + r.stderr).strip()[-160:]}
+    if check and j.get('case_saved'):
+        m = snap_miss(name); px0 = j.get('px') or 0; note = []
+        for t in range(2):  # 11-26: up to two re-snaps (c552, c550 were STILL DEFECT after one)
+            if not m: break
+            j2 = snap(name, pose, False); j = j2 if j2.get('case_saved') else j; m2 = snap_miss(name)
+            note.append('radar entity missing from ents: %d -> %d%s' % (len(m), len(m2), ' STILL DEFECT' if m2 else '')); m = m2
+        if not note and px0 > 5000:  # 11-26: whole-frame diff on the first compare (c564) -> one re-snap
+            j2 = snap(name, pose, False); j = j2 if j2.get('case_saved') else j; note.append('whole-frame diff %d -> %s px' % (px0, j.get('px')))
+        if note: j['resnap'] = ' | '.join(note)
+    return j
+def case_city(name):
+    try: return json.load(open(os.path.join(CASES, name, 'case.json'))).get('city', 'KCITY')
+    except Exception: return None
 def poke(a):
     import shutil, struct, paritylib as L
     stop = '--keep-dos' not in a; a = [v for v in a if v != '--keep-dos']; at = []
@@ -113,7 +160,7 @@ def poke(a):
     try:
         for i in range(1, len(a) - 2, 3):
             ad = base + (int(a[i]) + d['w'] * int(a[i + 1])) * 2; old.append((ad, struct.unpack('<H', R.rd(ad, 2))[0])); wr(ad, int(a[i + 2], 16))
-        j = snap('zz_poke', [c['x'], c['y'], c['head']])
+        j = snap('zz_poke', [c['x'], c['y'], c['head']], False)
     finally:
         for ad, v in old: wr(ad, v)
         bad = [hex(ad) for ad, v in old if struct.unpack('<H', R.rd(ad, 2))[0] != v]
@@ -125,20 +172,51 @@ def poke(a):
     print('POKE', n, 'cells', [(hex(ad), '%04x' % v) for ad, v in old], '| DOS px changed vs case (rows 37-148):', len(df), ('box x %d-%d rows %d-%d' % (min(i for i, k in df), max(i for i, k in df), min(k for i, k in df), max(k for i, k in df))) if df else '',
           '|', ' '.join('(%d,%d) poked %02x%02x%02x case %02x%02x%02x' % (at[i], at[i + 1], *x[at[i], at[i + 1]], *y[at[i], at[i + 1]]) for i in range(0, len(at) - 1, 2)), '| frame', os.path.join(TMP, 'pp_poke.png'), '| RESTORE FAILED ' + ' '.join(bad) if bad else '| restored')
     return 0
+def road(d, lo):
+    """Street cells (empty, next to a block) at least `lo` cells from the map border."""
+    W, H, C = d['w'], d['h'], d['cells']; r = [(i % W, i // W) for i, v in enumerate(C) if v & 0x7f == 0 and lo <= i % W < W - lo and lo <= i // W < H - lo]
+    return [c for c in r if any(C[(c[1] + dy) * W + c[0] + dx] & 0x7f for dx in (-1, 0, 1) for dy in (-1, 0, 1))]
+def aimed(d, city, aim, rnd):
+    """Grow poses [(x, y, head, far)] (11-25). ent: 55*m units in front of an entity of an old case of this city, cardinal heading
+    (sprite level = D*4/110 steps at D = 27.5k, so D = 55m sits on a level edge; forward = (sin, cos) of head/16 deg, from main.gd pose, no frame seen);
+    edge: street cells 1-3 from the map border; rand: any street cell. far = keep 3 cells from old cases."""
+    import glob
+    W, H = d['w'], d['h']; out = []; hs = (360, 1800, 3240, 4680)
+    if aim == 'ent':
+        ok = set(road(d, 1)); F = {0: (0, 1), 1440: (1, 0), 2880: (0, -1), 4320: (-1, 0)}
+        for f in glob.glob(os.path.join(CASES, '*', 'case.json')):
+            if json.load(open(f)).get('city', 'KCITY') != city: continue
+            for e in json.load(open(os.path.join(os.path.dirname(f), 'ents.json'))):
+                out += [(e['x'] - 55 * m * fx, e['y'] - 55 * m * fy, h, False) for m in range(2, 9) for h, (fx, fy) in F.items() if ((e['x'] - 55 * m * fx) >> 9, (e['y'] - 55 * m * fy) >> 9) in ok]
+    else:
+        cells = road(d, 3)  # 11-25: ring 1-2 is void outside the city wall (CITY c2_46_3240, c41_61_360, c71_6_1800: DOS draws almost nothing there, port draws the city; unreachable, cases removed)
+        if aim == 'edge': cells = [c for c in cells if min(c[0], c[1], W - 1 - c[0], H - 1 - c[1]) < 4]
+        out = [(cx * 512 + 256, cy * 512 + 256, hs[k % 4], True) for k, (cx, cy) in enumerate(cells)]
+    out = sorted(set(out)); rnd.shuffle(out); return out
 def grow(a):
-    import random, glob
-    N = int(a[0]) if a else 8; pre = a[1] if len(a) > 1 else 'g'; R, base, d = dos_up(); W = d['w']
-    have = [json.load(open(f))['cam'] for f in glob.glob(os.path.join(CASES, '*', 'case.json'))]; have = [(c['x'] >> 9, c['y'] >> 9) for c in have]
-    road = [(i % W, i // W) for i, v in enumerate(d['cells']) if v & 0x7f == 0 and 3 <= i % W < W - 3 and 3 <= i // W < d['h'] - 3]
-    road = [c for c in road if any(d['cells'][(c[1] + dy) * W + c[0] + dx] & 0x7f for dx in (-1, 0, 1) for dy in (-1, 0, 1))]  # next to a block = street, not open void
-    random.seed(len(have)); random.shuffle(road); got = []; tried = 0
-    for cx, cy in road:
+    """grow [N] [prefix] [CITY] [mix|ent|edge|rand]: snap N new DOS cases; mix (default) takes ent, edge, rand in turn."""
+    import random, glob, itertools
+    N = int(a[0]) if a else 8; pre = a[1] if len(a) > 1 else 'g'; city = a[2] if len(a) > 2 else 'KCITY'; aim = a[3] if len(a) > 3 else 'mix'
+    old = [j for j in (json.load(open(f)) for f in glob.glob(os.path.join(CASES, '*', 'case.json'))) if j.get('city', 'KCITY') == city]
+    import paritylib as PL; pre_c = old[0] if old else {'city': city, 'cam': {'x': 8448, 'y': 8448, 'z': -20, 'head': 0, 'deg': 0.0}, 'dmg': 0, 'odo': 0, 'g2': 0, 'icon': 0}
+    pf = os.path.join(PL.PORT, 'shots', 'pre_%s.png' % city); os.path.exists(pf) and os.remove(pf); perr = PL.port_shot(pre_c, 'shots/pre_%s.png' % city)
+    if perr or not os.path.exists(pf): print('GROW STOPPED before DOS: port cannot render %s |' % city, (perr or ['no shot written'])[0][:200]); return 2  # 11-25: one port render per city first (a broken city used to fail every snap)
+    R, base, d = dos_up(city); have = [(j['cam']['x'] >> 9, j['cam']['y'] >> 9) for j in old]
+    rnd = random.Random(len(have)); L = [aimed(d, city, m, rnd) for m in (('ent', 'edge', 'rand') if aim == 'mix' else (aim,))]
+    cand = [p for t in itertools.zip_longest(*L) for p in t if p]; got = []; tried = 0; switched = 0
+    for x, y, h, far in cand:
         if len(got) >= N or tried >= N * 4: break
-        if any(abs(cx - hx) < 3 and abs(cy - hy) < 3 for hx, hy in have): continue
-        tried += 1; h = (360, 1800, 3240, 4680)[tried % 4]; nm = '%s%d_%d_%d' % (pre, cx, cy, h); j = snap(nm, [cx * 512 + 256, cy * 512 + 256, h])
+        cx, cy = x >> 9, y >> 9; nm = '%s%d_%d_%d' % (pre, cx, cy, h) + ('' if far else 'e%d_%d' % (x & 511, y & 511))
+        if os.path.isdir(os.path.join(CASES, nm)) or (far and any(abs(cx - hx) < 3 and abs(cy - hy) < 3 for hx, hy in have)): continue
+        tried += 1; j = snap(nm, [x, y, h])
+        if j.get('case_saved') and case_city(nm) != city:  # 11-26: DOS left the city mid-grow (24 "WCITY" w* cases were KCITY captures): drop the case, reload the city, go on
+            import shutil; print('CITY SWITCH', nm, 'captured in', case_city(nm), '-> case dropped, reload', city); shutil.rmtree(os.path.join(CASES, nm), True); switched += 1
+            if switched > 3: print('GROW STOPPED: DOS left %s %d times' % (city, switched)); break
+            R, base, d = dos_up(city); continue
         if j.get('case_saved'): got.append((nm, j.get('px'))); have.append((cx, cy))
+        if j.get('resnap'): print('SELF-CHECK', nm, j['resnap'])
     run([os.path.join(T, 'parity.py'), 'stop']); rows, tot = gate(['--accept', '--force'])
-    print('GROW tried', tried, 'saved', len(got), '|', tot); print(' '.join('%s %s' % (n, rows[n][0] if n in rows else px) for n, px in got) or 'no case saved (poses refused: see parity.py snap output by hand)')
+    print('GROW', aim, 'tried', tried, 'saved', len(got), '|', tot); print(' '.join('%s %s' % (n, rows[n][0] if n in rows else px) for n, px in got) or 'no case saved (poses refused: see parity.py snap output by hand)')
     return 0
 def fn(addr, out=None):
     addr = '%08x' % int(addr, 16); L = open(DEC, errors='replace').read().split('\n')
@@ -155,12 +233,14 @@ if __name__ == '__main__':
     elif cmd == 'resnap':
         import paritylib as L
         N = a[1:] or sorted(n for n in os.listdir(L.CASES) if n.startswith('s')); ok = 0; log = open(os.path.join(TMP, 'pp_resnap.txt'), 'w')
-        print('start', (run([os.path.join(T, 'parity.py'), 'start']).stdout.strip().split('\n') or [''])[-1][:80])
+        cj = {n: json.load(open(os.path.join(L.CASES, n, 'case.json'))) for n in N}; N = sorted(N, key=lambda n: (cj[n].get('city', 'KCITY'), n)); cur = None  # 11-25: per-case city (was KCITY only)
         for n in N:
-            c = json.load(open(os.path.join(L.CASES, n, 'case.json')))['cam']
+            c = cj[n]['cam']
+            if cj[n].get('city', 'KCITY') != cur: cur = cj[n].get('city', 'KCITY'); dos_up(cur); print('city', cur)
             for t in range(2):
                 r = run([os.path.join(T, 'parity.py'), 'snap', n, '--pose', str(c['x']), str(c['y']), str(c['head'])]); o = (r.stdout + r.stderr).strip().split('\n')[-1]
                 good = '"case_saved": true' in o
+                if good and case_city(n) != cur: print('CITY SWITCH', n, 'captured in', case_city(n), 'wanted', cur, '-> reload, retry'); good = False; dos_up(cur); continue  # 11-26
                 if good: break
             ok += good; log.write('%s %s %s\n' % (n, 'OK' if good else 'REFUSED', o[:200])); log.flush()
         run([os.path.join(T, 'parity.py'), 'stop']); print('snaps', ok, 'of', len(N), 'log', log.name)

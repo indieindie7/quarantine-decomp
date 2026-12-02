@@ -48,7 +48,7 @@ def near_clip(vx, vd):
     if s > 0: slide(vx, vd, s - 1, s); return cnt
     e = cnt - 1
     while vd[e] < 12: e -= 1
-    if e != cnt - 1: slide(vx, vd, e + 1, e); cnt = e + 2
+    if e != cnt - 1: slide(vx, vd, e + 1, e); cnt = e + 1  # DOS 0x48956 / 482fc: count = e + 1, the slid point is dropped (asm read 11-27)
     return cnt
 def draw_range(sx, cnt, rev, nt):
     """-> (r0, g) first and last point index (in draw direction) of the part DOS draws, or None when no point is on screen."""
@@ -71,7 +71,7 @@ def wall(d, cx, cy, wl, camx, camy, camz, head):
     if cnt == 0: R['kill'] = 'all near'; return R
     P = lambda z: [tdiv((z - camz) * 256, max(vd[k], 12)) + 100 for k in range(cnt)]
     sx = [tdiv(vx[k] * 256, max(vd[k], 12)) + 160 for k in range(cnt)]; tx = wl[8]
-    two = bool(tx) and 'wf' in d and tx[0][0] < 15 and tx[0][1] < 12 and (d['wf'][tx[0][0]][tx[0][1]] & 2) != 0
+    two = bool(tx) and 'wf' in d and tx[0][0] < 15 and tx[0][1] < 12 and (d.get('wf2', d['wf'])[tx[0][0]][tx[0][1]] & 2) != 0
     rev = sx[cnt - 1] < sx[0]; R.update(cnt=cnt, sx=sx, yt=P(wl[6] - wl[3]), yb=P(wl[6]), vd=vd[:cnt], rev=rev, two=two)
     if rev and not two: R['kill'] = 'back face'; return R
     rg = draw_range(sx, cnt, rev, nt)
@@ -79,17 +79,24 @@ def wall(d, cx, cy, wl, camx, camy, camz, head):
     r0, g = rg; i0 = cnt - 1 - r0 if rev else r0; iN = cnt - 1 - g if rev else g; R.update(r0=r0, g=g, i0=i0, iN=iN, dx=sx[iN] - sx[i0])
     if R['dx'] <= 0: R['kill'] = 'dx <= 0'
     return R
-def cell_walls(d, camx, camy):
+def cell_walls(d, camx, camy, rad=3):
     """Every wall of the 7x7 cells around the camera, with the cell's texture set picked. -> cx, cy, block, wall idx, wall record"""
     W, H = d['w'], d['h']
-    for cy in range(max((camy >> 9) - 3, 0), min((camy >> 9) + 4, H)):
-        for cx in range(max((camx >> 9) - 3, 0), min((camx >> 9) + 4, W)):
+    for cy in range(max((camy >> 9) - rad, 0), min((camy >> 9) + rad + 1, H)):
+        for cx in range(max((camx >> 9) - rad, 0), min((camx >> 9) + rad + 1, W)):
             c = d['cells'][cy * W + cx]
             for wi, wl in enumerate(d['blocks'][(c & 0x7f) - 1]['w'] if c & 0x7f else []):
                 yield cx, cy, (c & 0x7f) - 1, wi, wl[:8] + [wl[8][(c >> 8) & 3] if wl[8] else []] + wl[9:]
-def walls(camx, camy, camz, head, city='KCITY', only=None):
-    d = json.load(open(os.path.join(D, city + '.json')))
-    for cx, cy, bi, wi, wl in cell_walls(d, camx, camy):
+def wf2_apply(d, hx):
+    """Case-own flag bytes (case.json aflag, 720 hex) -> d['wf2'], same rule as cityexport.py and main.gd."""
+    if not hx or 'wf' not in d or len(hx) != 720: return d
+    b = bytes.fromhex(hx); w2 = [r[:] for r in d['wf']]
+    for k, (f, t) in enumerate([(f, t) for f in range(15) for t in range(12) if d['wf'][f][t] & 4][:30]): w2[f][t] = b[k * 12 + t]
+    d['wf2'] = w2; return d
+def walls(camx, camy, camz, head, city='KCITY', only=None, aflag=None):
+    d = wf2_apply(json.load(open(os.path.join(D, city + '.json'))), aflag)
+    rad = 3 if only is None else max(3, abs(only[0] - (camx >> 9)), abs(only[1] - (camy >> 9)))  # a named cell is modelled at any distance (11-25: far cells were silently empty)
+    for cx, cy, bi, wi, wl in cell_walls(d, camx, camy, rad):
         if only is None or (cx, cy) == only: yield cx, cy, bi, wi, wall(d, cx, cy, wl, camx, camy, camz, head)
 if __name__ == '__main__':
     a = sys.argv[1:]
@@ -107,5 +114,5 @@ if __name__ == '__main__':
         print('model walls', tot, 'matching the DOS table', hit, 'PASS' if hit else 'FAIL (or the table was last written by a non-wall polygon: try another pose)')
         sys.exit(0 if hit else 1)
     x, y, z, h = [int(v) for v in a[:4]]; only = (int(a[4]), int(a[5])) if len(a) > 5 else None
-    for cx, cy, bi, wi, R in walls(x, y, z, h, only=only):
+    for cx, cy, bi, wi, R in walls(x, y, z, h, a[6] if len(a) > 6 else 'KCITY', only=only, aflag=a[7] if len(a) > 7 else None):
         print(cx, cy, 'blk', bi, 'w', wi, 'n', R['n'], 'div', R['div'], 'nt', int(R['nt']), 'KILL ' + R['kill'] if R['kill'] else '', 'cnt', R['cnt'], 'sx', R.get('sx'), 'range', R.get('r0'), R.get('g'), 'dx', R.get('dx'))

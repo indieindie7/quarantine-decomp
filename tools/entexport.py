@@ -2,7 +2,7 @@
 import os, json
 from PIL import Image
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'); G = os.path.join(D, 'dos', 'Quarantine'); O = os.path.join(D, 'port', 'data')
-F = ['EXPLO', 'SHAD8DK', 'FIRE', 'ETRACERS', 'PUMTFR1', 'CYCTSPR', 'CYCTWIN', 'CAB1SPR', 'COMPSPR', 'PEDH1', 'PEDH2', 'PEDH3', 'PEDH4', 'CITYOBJ', 'CITYGUN', 'FALCSPR', 'BLAMMOG', 'EMINES', '4X4SPR1', 'BTANKER1', 'BTANKER2', 'CUBVSPR1', 'CUBVSPR2', 'JITNSPR', 'MONSTSPR', 'NOMTSPR', 'RMBKSPR', 'YZBKSPR', 'EMISSILE', 'EPLASMA', 'MFLASH', 'EFFECTS']  # new names: entdump.py finds them by header match
+F = ['EXPLO', 'SHAD8DK', 'FIRE', 'ETRACERS', 'PUMTFR1', 'CYCTSPR', 'CYCTWIN', 'CAB1SPR', 'COMPSPR', 'PEDH1', 'PEDH2', 'PEDH3', 'PEDH4', 'CITYOBJ', 'CITYGUN', 'FALCSPR', 'BLAMMOG', 'EMINES', '4X4SPR1', 'BTANKER1', 'BTANKER2', 'CUBVSPR1', 'CUBVSPR2', 'JITNSPR', 'MONSTSPR', 'NOMTSPR', 'RMBKSPR', 'YZBKSPR', 'EMISSILE', 'EPLASMA', 'MFLASH', 'EFFECTS', 'TARGSPR1', 'TARGSPR2', 'BOSSGUY1', 'BOSSGUY2', 'MAKOCAM', 'OFF2', 'SPINSPR1', 'SPINSPR2', 'BLIMSPR1', 'BLIMSPR2', 'CHOPSPR1', 'PEDK1', 'PEDK2', 'PEDK3', 'PEDL1', 'PEDL2', 'PEDL3', 'HOVRSET', 'SLUMLORD', 'CANNON1', 'CANNON4', 'PLASMA1', 'PLASMA2', 'PLASMA3', 'PLASMA4', 'MISSILE1', 'MISSILE2', 'MISSILE3', 'MINE1', 'MINE2', 'MINE3', 'MINE4', 'GUN1', 'MINEWALK', 'SPIKE', 'UZISPR', 'DAMAGE']  # 11-28: player shot banks (weapon table 0x774b8, dest 0x7f4e8 / 0x7f4ec), appended last so older atlas places stay  # 11-26: all 30 vehicle banks of table 0x77000  # new names: entdump.py finds them by header match
 at = Image.new('L', (1024, 4096)); x = y = rowh = 0; J = {}
 for f in F:
     p = os.path.join(G, f + '.SPR')
